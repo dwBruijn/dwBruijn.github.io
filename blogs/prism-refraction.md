@@ -42,7 +42,7 @@ That makes the `.jc` the code that actually runs. Whatever links a `.jc` to its 
 
 Attacks on this cache aren't new. Koh Nakagawa (FFRI) showed in "Jack-in-the-Cache" (Black Hat EU 2020) and "Dirty Bin Cache" (Black Hat Asia 2023) that rewriting XTA cache files injects code into emulated processes. More recently, Hugo Guillaume reversed the `.jc` format in "Prism Internals" (REcon 2026) and poisoned the cache by dropping a crafted `.jc` into it.
 
-**But all these techniques require admin access to succeed.**
+**But all these techniques require admin privileges to succeed.**
 
 All of these **write into `C:\Windows\XtaCache`**. On current Windows 11 that directory grants standard users no access at all, admins get read and delete, and only the service's own SID can write. Hugo even had to take ownership or use `SeRestorePrivilege` as SYSTEM. That's also why the class was never fixed: MSRC told FFRI it didn't meet the bar for a security update because of the administrator precondition. Hugo's paper names the one condition that would change that:
 
