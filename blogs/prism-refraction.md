@@ -1,7 +1,7 @@
 ---
 layout: blog
 type: blog
-title: "Refraction: Unprivileged cross-user code hijack 0-day through Windows 11 Prism's translation cache"
+title: "Refraction: Unprivileged cross-user code hijack 0-day in Windows 11 Prism's translation cache"
 description: "On Windows on ARM, Prism's translation cache key hashes no code. A standard user can make the SYSTEM cache service persist their payload under a clean file's key, so every other user who runs that file executes it while the file on disk still hashes and verifies clean."
 keywords: "Windows on ARM, Prism, XtaCache, binary translation, translation cache poisoning, x86 emulation, ARM64, 0-day, code execution, privilege escalation, Authenticode bypass, reverse engineering, Windows security"
 author: "dwbruijn"
