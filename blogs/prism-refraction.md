@@ -23,6 +23,8 @@ I rarely do this but this one is going public :)
 
 Daniel and I started looking at Prism, the x86/x64 emulator on Windows 11 on ARM, recently, and managed to find a 0-day in its persistent translation cache. A file can hash clean, verify against its vendor signature, scan clean, and still run malicious code. A standard user can plant that code for every other user on the machine without ever touching the cache directory.
 
+We're dubbing it **Refraction**.
+
 > **TL;DR:** Prism names each cached translation after a hash of the PE headers, the file's last-write time and its path. **Not one byte of code is in that hash.** Change a binary's code, keep its headers, put the timestamp back, run it once, and the SYSTEM service caches a translation of your code under the original file's key. Restore the original bytes. Every user who runs that file afterwards executes your code, while the file on disk stays byte-for-byte identical to the vendor's.
 
 | | |
