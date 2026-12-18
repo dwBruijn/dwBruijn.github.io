@@ -21,7 +21,7 @@ labels:
 
 I rarely do this but this one is going public :)
 
-**MSRC has been notified more than 60 days ago**
+**MSRC was notified more than 60 days ago**
 
 Daniel and I started looking at Prism, the x86/x64 emulator on Windows 11 on ARM, recently, and managed to find a 0-day in its persistent translation cache. A file can hash clean, verify against its vendor signature, scan clean, and still run malicious code. A standard user can plant that code for every other user on the machine without ever touching the cache directory.
 
