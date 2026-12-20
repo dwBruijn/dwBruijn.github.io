@@ -585,4 +585,4 @@ Those addresses are inputs to this stage, supplied by the separate heap OOB read
 
 ## Conclusion
 
-No Heap Feng Shui, no House of XXX techniques... Just the program's own components turned against it and heap spraying.
+No Heap Feng Shui, no House of XXX techniques... Just the program's own components turned against itself and heap spraying.
