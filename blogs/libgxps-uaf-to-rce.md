@@ -31,7 +31,7 @@ labels:
 
 libgxps is used to render XPS documents, the ZIP-of-XML page format that Evince, Atril and a handful of GNOME thumbnailers hand to cairo. It is a small library, about 15K lines, and it parses untrusted XML with GLib's SAX parser, GMarkup. That combination is where this bug lives: not in the drawing code, not in an image decoder, but in the ownership rules between a parser and the sub-parser it starts.
 
-The interesting part of this bug is not the free. It is that the freed object is a struct of five pointers that the same function keeps filling in from document attributes, and that one of those pointers is handed to `cairo_pattern_destroy()` on the way out. cairo will happily walk a pattern's user-data array and call the destructor recorded in it. If you own the pattern's bytes, you own the call.
+The interesting part of this bug is not the free. It is that the freed object is a struct of five pointers that the same function keeps filling in from document attributes, and that one of those pointers is handed to `cairo_pattern_destroy()` on the way out. cairo will happily walk a pattern's user-data array and call the destructor recorded in it. If we own the pattern's bytes, we own the call.
 
 ## The vuln: an error callback that frees a borrowed object
 
@@ -116,7 +116,7 @@ The `error` callback frees an object that belongs to its caller's caller. `expan
 | 96 | opacity | `double` | must be exactly `1.0` (see below) |
 | **104** | **opacity_mask** | **`cairo_pattern_t *`** | **the target.** Last pointer reached; fully attacker-chosen |
 
-`opacity_mask` is the right field for three reasons. It is the last pointer the teardown touches, so everything before it has to merely survive, not satisfy any constraints or cooperate in any way. It is passed to `cairo_pattern_destroy()`, which is a rich destructor rather than a plain `free()`. And in a document that declares no opacity mask, nothing else ever writes to offset 104, so whatever we leave there is what cairo gets. So now we have our delivery vehicle :)
+`opacity_mask` is the right field for three reasons. It is the last pointer the teardown touches, so everything before it has to merely survive, not satisfy any constraints or cooperate in any way. It is passed to `cairo_pattern_destroy()`, which is a rich destructor rather than a plain `free()`. And in a document that declares no opacity mask, nothing else ever writes to offset 104, so whatever we leave there is what cairo gets. So now we have our delivery vehicle 🙂
 
 ## Stage 1: Triggering the free on demand
 
@@ -524,7 +524,7 @@ $ gen_poc.py pc poc.xps 0xfffff779fc80 0x63 0xaaaaaaef31d0
     pc=0x0000fffff779fc80  x0=0x0000000000000063
 
 $ xpstopng poc.xps out ; echo "EXIT: $?"
-EXIT: 99                                   # 0x63 -- _exit() ran with our argument
+EXIT: 99                                   # 0x63 so _exit() ran with our argument
 ```
 
 For a command, the string goes into the spray alongside the fake object (the same decoded image, at a fixed offset) and `user_data` points at it. One branch in the generator does exactly that: when a command is given, `pc` is `system` and `x0` is redirected from a caller-supplied value to the address of the embedded string.
