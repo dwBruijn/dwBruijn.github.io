@@ -27,7 +27,7 @@ labels:
 |---|---|
 | **Component** | libgxps 0.3.2 |
 | **Class** | Use-after-free (CWE-416) |
-| **Platform** | Debian 13, aarch64, glibc 2.41, cairo 1.18.4 |
+| **Platform** | Debian 13, aarch64, glibc 2.44, cairo 1.18.4 |
 
 libgxps is used to render XPS documents, the ZIP-of-XML page format that Evince, Atril and a handful of GNOME thumbnailers hand to cairo. It is a small library, about 15K lines, and it parses untrusted XML with GLib's SAX parser, GMarkup. That combination is where this bug lives: not in the drawing code, not in an image decoder, but in the ownership rules between a parser and the sub-parser it starts.
 
@@ -569,7 +569,7 @@ It is worth looking at what the platform's defences contributed here, because th
 
 ### Allocator hardening was never engaged
 
-glibc 2.41 carries safe-linking, tcache entry keys, and no `__free_hook` or `__malloc_hook` at all; they survive only as dead version symbols. None of it applies. We never forge a chunk header, never corrupt a free-list pointer, never aim an allocation anywhere. The one allocator behaviour we rely on is that a freed chunk is handed back to the next same-size request, which is the allocator working correctly. The hijack travels entirely through cairo's own object graph.
+glibc 2.44 carries safe-linking, tcache entry keys, and no `__free_hook` or `__malloc_hook` at all; they survive only as dead version symbols. None of it applies. We never forge a chunk header, never corrupt a free-list pointer, never aim an allocation anywhere. The one allocator behaviour we rely on is that a freed chunk is handed back to the next same-size request, which is the allocator working correctly. The hijack travels entirely through cairo's own object graph.
 
 There is even a second use-after-free inside the teardown that passes unnoticed for the same reason. Because `clip_data` points at the chunk that *is* the dead struct, line 74's `g_free(path->clip_data)` frees it, and lines 75–77 then read `fill_pattern`, `stroke_pattern` and `opacity_mask` out of freed memory. tcache writes its next pointer and key into the first sixteen bytes only, so offsets 24, 32 and 104 come back intact.
 
