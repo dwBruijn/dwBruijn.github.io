@@ -19,7 +19,7 @@ labels:
 
 > **TL;DR:** Built with GCC 12 or newer, musl's `free()` quietly skips its heap-overflow checks on aarch64, RISC-V, MIPS and nine other architectures. The checks/mitigations are in the code, but they were being compiled out without anyone noticing. It's been the case in every Alpine Linux release for aarch64 since November 2022.
 
-## How we ran into it
+## How I ran into it
 
 During the past few months, I've been researching novel exploitation techniques against musl's **mallocng** allocator (blog coming soon 😊). At one point I wanted to try implementing a mitigation idea to actually see what it would take to mitigate one the exploitation techniques I was developing. So I added an extra check inside `free()` and rebuilt. I was expecting that this check would catch my exploitation attempt and crash the process, but to my surpirse nothing happend. That wasn't because the check was wrong, it was because the check itself wasn't in the binary at all. Neither were some of the other checks musl already had. 
 
@@ -27,11 +27,11 @@ This post is about those checks: what they're for, where they went, what that me
 
 ## What free() is supposed to check
 
-mallocng hands out memory in fixed-size slots, with a small header in front of each allocation. Most allocations don't fill their slot exactly, so there are a few spare bytes at the end. When you call `malloc(n)`, musl writes a zero just past your *n* bytes. The next allocation's header also starts with a zero byte. When you free the chunk, `free()` checks that both bytes are still zero. If a program writes even one byte out of bound, one of those null bytes changes and the overflow is caught when the chunk is freed, thus crashing the process.
+mallocng hands out memory in fixed-size slots, with a small header in front of each allocation. Most allocations don't fill their slot exactly, so there are a few spare bytes at the end. When you call `malloc(n)`, musl writes a zero just past your *n* bytes. The next allocation's header also starts with a null byte. When you free the chunk, `free()` checks that both bytes are still null. If a program writes even one byte out of bound, one of those null bytes changes and the overflow is caught when the chunk is freed, thus crashing the process.
 
 *One chunk in its slot. Writing past your n bytes hits the first marked byte; writing past the slot hits the second. If a request fills its slot exactly, the two are the same byte.*
 
-![A chunk in its slot: a header, the n bytes you asked for, a zero byte at p plus n, more spare bytes, then the next chunk's header, whose first byte is also zero. free() checks both zero bytes.](../img/musl-free-checks/slot.png)
+![A chunk in its slot: a header, the n bytes you asked for, a null byte at p plus n, more spare bytes, then the next chunk's header, whose first byte is also zero. free() checks both null bytes.](../img/musl-free-checks/slot.png)
 
 The check against the null bytes is done by a small helper, `get_nominal_size()`, which `free()` calls on every chunk it frees:
 
@@ -77,7 +77,7 @@ static inline void a_crash()
 }
 ```
 
-`a_crash()` writes to address 0, which typically causes the CPU to fault, thus killing the process. At least that's the intent. But in C, writing through a null pointer is undefined behaviour, and a compiler is allowed to assume that a correct program never does it. Starting with GCC 12, that assumption causes teh compiler to remove the checks completely, in four steps:
+`a_crash()` writes to address 0, which typically causes the CPU to fault, thus killing the process. At least that's the intent. But in C, writing through a null pointer is undefined behaviour, and a compiler is allowed to assume that a correct program never does it. Starting with GCC 12, that assumption causes the compiler to remove the checks completely, in four steps:
 
 1. **GCC looks at `a_crash()`.** Its only action is a write to address 0, which can't happen in a correct program. So as far as GCC is concerned, `a_crash()` does nothing.
 2. **GCC looks at `get_nominal_size()`.** It reads memory, compares bytes, and on failure calls `a_crash()`, which does nothing. So the function has no side effects at all. In GCC's terms it's called a *pure* function: it only computes a number.
@@ -98,13 +98,13 @@ Function found to be pure: get_nominal_size/47
 Deleting : get_nominal_size (p_51(D), end_60);
 ```
 
-Each step is allowed by the C standard, so this isn't a GCC bug. The issue here is that a crash routine that depends on undefined behaviour (writing to address 0) met a compiler that got better at reasoning about it. Clang on the otehr hand, doesn't make this inference and keeps the checks. `realloc()` and `malloc_usable_size()` call the same helper but use its result, so the checks survive there too. The idiom isn't special to musl either: in any C code built with GCC 12 or newer, a helper made only of checks like these, whose result is ignored, gets compiled away.
+Each step is allowed by the C standard, so this isn't a GCC bug. The issue here is that a crash routine that depends on undefined behaviour (writing to address 0) met a compiler that got better at reasoning about it. Clang on the other hand, doesn't make this inference and keeps the checks. `realloc()` and `malloc_usable_size()` call the same helper but use its result, so the checks survive there too. The idiom isn't special to musl either: in any C code built with GCC 12 or newer, a helper made only of checks like these, whose result is ignored, gets compiled away.
 
 ## What it means for security
 
-On its own, deleting teh checks won't introduce a vulnerability in the allocator, but those checks are there to detect some exploitation techniques. Without them, an attacker would still need a memory-safety bug in the program. What changes is how much a heap vulnerability can get away with and how easier exploitation becomes for the attacker on an affected build.
+On its own, deleting the checks won't introduce a vulnerability in the allocator, but those checks are there to detect some exploitation techniques. Without them, an attacker would still need a memory-safety bug in the program. What changes is how much a heap vulnerability can get away with and how easier exploitation becomes for the attacker on an affected build.
 
-- **Heap overflows aren't caught at free().** On x86_64, writing past the end of a chunk and then freeing it kills the program. On aarch64, the program keeps going. These checks were never that good anyway: they only fire when the overflowing chunk is freed, and an attacker who can write arbitrary bytes can put the null bytes back. But they did stop the most common case, a string copied a few bytes too long.
+- **Heap overflows aren't caught at free().** On x86_64, writing past the end of a chunk and then freeing it kills the program. On aarch64 (and other affected archs), the program keeps going. These checks were never that good anyway: they only fire when the overflowing chunk is freed, and an attacker who can write arbitrary bytes can put the null bytes back. But they did stop the most common case, a string copied a few bytes too long.
 - **One allocator rule stops being enforced.** The same helper is what makes `free()` refuse memory that musl marks as never freeable. Without it, freeing the wrong pointer, which used to stop the program, can release memory that's still in use.
 - **New checks written the same way vanish too.** That's how I managed to find this issue. The check I added to test my mitigation idea was a helper made of asserts, and GCC deleted it the same way it was deleting musl's own checks.
 
@@ -137,11 +137,11 @@ It went unnoticed because nothing looked wrong:
 
 Any musl built with GCC 12 or newer, at `-O1` or above, for an architecture that uses the generic `a_crash()`:
 
-`aarch64` `loongarch64` `m68k` `microblaze` `mips` `mips64` `mipsn32` `or1k` `powerpc` `riscv32` `riscv64` `sh`
+`aarch64`, `loongarch64`, `m68k`, `microblaze`, `mips`, `mips64`, `mipsn32`, `or1k`, `powerpc`, `riscv32`, `riscv64`, `sh`.
 
 These architectures define their own `a_crash()` in assembly, which GCC can't see inside, so their checks stay:
 
-`arm` `i386` `powerpc64` `s390x` `x32` `x86_64`
+`arm`, `i386`, `powerpc64`, `s390x`, `x32`, `x86_64`.
 
 ## The patch
 
