@@ -23,15 +23,15 @@ labels:
 
 The map above is the heap of **notesvc**, a small, deliberately vulnerable notes service that I created to demonstrate the exploitation technique step by step [at the end of this post](#a-worked-example-notesvc). Its allocated objects are a login session, a profile whose bio is a separate allocation, and up to nine short notes whose contents the user chooses.
 
-*I know it requires a color map so here it is 😅  
-This is the first half of notesvc's heap page, drawn to scale, one row per nesting level. A group's header is the brown tick at its left and its slots are the boxes. Dark blocks are live/allocated objects. A NUL byte write moves the bio pointer from 0x430 to 0x400. A write of Four bytes that we control into the end of note 8, the last of the nine notes, basically makes 0x400 part of P's slot 1, so `free()` releases that slot (magenta) with the session and nine notes still allocated inside it.*
+I know it requires a color map so here it is 😅  
+*This is the first half of notesvc's heap page, drawn to scale, one row per nesting level. A group's header is the brown tick at its left and its slots are the boxes. Dark blocks are live/allocated objects. A NUL byte write moves the bio pointer from 0x430 to 0x400. A write of Four bytes that we control into the end of note 8, the last of the nine notes, basically makes 0x400 part of P's slot 1, so `free()` releases that slot (magenta) with the session and nine notes still allocated inside it.*
 
 **It needs**
 
 - a one-byte NUL overflow onto a pointer's low byte. The goal is to shift a pointer that is later freed.
 - 4 bytes we control just below the shifted address, zero bytes included
 - the page offsets of a fresh heap, read from a local copy of the binary (no leak required)
-- and at the end, an allocation in the parent's size class with contents you choose
+- and at the end, an allocation in the parent's size class with contents we choose
 
 **It gives you**
 
@@ -46,9 +46,9 @@ This is the first half of notesvc's heap page, drawn to scale, one row per nesti
 
 ---
 
-Unlike glibc ptmalloc2, mallocng was built so that a heap bug doesn't easily turn into control over the allocator. It stores its metadata/bookkeeping out-of-band (away from user data), It also has multiple integirty checks to ensure that the heap's state is valid and prevent corruption, for example `free()` runs a series of consistency checks before it touches anything, and the way into the metadata is guarded by a per-process secret. The public techniques we know of for turning a mallocng heap corruption into an arbitrary write, such as forging a fake `struct meta` (the approach used against DEF CON Quals 2021's [mooosl](https://blog.kylebot.net/2021/05/08/DEFCON-2021-Quals-mooosl/)) or abusing the unlink in `dequeue()`, all need that secret. Getting the secret takes an arbitrary read primitive. The out-of-band metadata along with the integrity checks makes mallocng exploitation fundamentally different and much harder than glibc ptmalloc2 because mallocng was designed to neutralize the exact heap exploitation primitives that are standard in glibc.
+Unlike glibc ptmalloc2, mallocng was built so that a heap bug doesn't easily turn into control over the allocator. It stores its metadata/bookkeeping out-of-band (away from user data), It also has multiple integrity checks to ensure that the heap's state is valid and prevent corruption, for example `free()` runs a series of consistency checks before it touches anything, and the way into the metadata is guarded by a per-process secret. The public techniques we know of for turning a mallocng heap corruption into an arbitrary write, such as forging a fake `struct meta` (the approach used against DEF CON Quals 2021's [mooosl](https://blog.kylebot.net/2021/05/08/DEFCON-2021-Quals-mooosl/)) or abusing the unlink in `dequeue()`, all need that secret. Getting the secret takes an arbitrary read primitive. The out-of-band metadata along with the integrity checks makes mallocng exploitation fundamentally different and much harder than the standard techniques used against glibc ptmalloc2 because mallocng was designed to neutralize the exact heap exploitation primitives that are standard in glibc.
 
-Parent slot reclamation we never touch the secret, and we don't forge any metadata. It combines two properties of mallocng that are each reasonable on their own:
+Parent slot reclamation never touches the secret, and we don't forge any metadata. It combines two properties of mallocng that are each reasonable on their own:
 
 1. Small groups of slots don't get their own memory. They are carved out of single slots of a larger size class, so a young process's heap is a set of nested groups.
 2. `free()` checks that the metadata it reaches is genuine. It never checks that the pointer it was given is the one `malloc()` returned.
@@ -247,7 +247,7 @@ With 4 KiB pages, every group of 2048 bytes or less is nested. Groups also start
 
 Read the first chain from the bottom. The first group got a fresh page from `mmap` and has two 2032-byte slots. Its slot 0 holds a group of two 1008-byte slots. That group's slot 0 holds a group of two 496-byte slots, which we'll call **P**. P's slot 1 holds group **A**, with ten 48-byte slots, and the session is A's slot 0. The 32-byte bio, allocated a little later, took a parallel path: slot 1 of the 1008-byte group holds a second 496-byte group, **S**, whose slot 0 holds group **B**. The map at the top of this page is exactly this layout, drawn to scale.
 
-We didn't arrange any of this. It's how a fresh musl process starts out.
+Nobody arranged any of this. It's how a fresh musl process starts out.
 
 ## free() checks the metadata, not the pointer
 
@@ -294,14 +294,14 @@ Large allocations have the same gap. A request of 131,052 bytes or more gets a m
 
 ## Parent slot reclamation, step by step
 
-An now the payoff: free the parent slot that holds a group of small live objects, then reclaim it with an allocation whose contents you control.
+An now the payoff: free the parent slot that holds a group of small live objects, then reclaim it with an allocation whose contents we control.
 
 ### What we need
 
 - **A shifted pointer.** The program must free a pointer that we've moved onto a 16-byte boundary inside a parent slot. We use the most common off-by-one that exists: a string terminator written one byte past a 16-byte buffer, onto the low byte of the heap pointer stored right after it. That turns `ptr` into `q = ptr & ~0xff`, which is always 16-byte aligned.
 - **Four bytes at `q−4`.** We choose them, and they contain zero bytes, so they have to arrive through binary-safe input such as a length-prefixed field. In notesvc they're the last four bytes of a note's text.
-- **The layout.** You need the distance from `q` to the parent group's storage, and the parent's slot size. Page offsets are enough: a fresh mallocng heap is laid out the same way every time a given binary runs, and ASLR only moves the pages. We read the offsets once from a local copy of the binary. So no leak.
-- **A follow-up allocation.** After the free, the program has to allocate from the parent's size class and let you choose the contents. For a 496-byte parent, that's any request from 397 to 492 bytes.
+- **The layout.** We need the distance from `q` to the parent group's storage, and the parent's slot size. Page offsets are enough: a fresh mallocng heap is laid out the same way every time a given binary runs, and ASLR only moves the pages. We read the offsets once from a local copy of the binary. So no leak.
+- **A follow-up allocation.** After the free, the program has to allocate from the parent's size class and let us choose the contents. For a 496-byte parent, that's any request from 397 to 492 bytes.
 - **A target.** Something worth changing among the live objects of the nested group: a length field, a pointer, a function pointer...
 
 We don't need the secret, a heap or libc address, a fake meta, or write access to anything the allocator owns.
@@ -453,14 +453,14 @@ In Alpine's default dynamic build nothing sits in front of P, and one allocation
 
 **We get**
 
-- **An allocation laid over a whole nested group.** The group's header is at +0x00, and every live object follows at its usual place. In notesvc, the session at +0x10, notes at +0x40, +0x70 and so on, up to +0x1c0. If you choose the buffer's contents, we choose theirs.
+- **An allocation laid over a whole nested group.** The group's header is at +0x00, and every live object follows at its usual place. In notesvc, the session at +0x10, notes at +0x40, +0x70 and so on, up to +0x1c0. If we choose the buffer's contents, we choose theirs.
 - **Overlap across size classes.** The buffer is a class-15 allocation and the victims are class-2 objects. Without the forged free, no class-15 allocation could overlap a live class-2 object ever.
 - **Maybe a meta-area pointer.** The buffer starts out holding the nested group's header, a `struct meta *`. If the program ever shows us the buffer before writing it, that's an address inside a meta area. notesvc never prints it, but a minimal test program of that I used read it.
 - **No allocator complains.** If your write leaves the nested group's header alone, the program can keep freeing the overlapped objects without an abort.
 
-**You don't get**
+**We don't get**
 
-- **An arbitrary read or write.** You can only reach the objects that happen to share the nested group.
+- **An arbitrary read or write.** We can only reach the objects that happen to share the nested group.
 - **Code execution by itself.** The test program also overwrites a function pointer, but it's a static, non-PIE binary where the target address is known. Of course under PIE we'd need a code address from somewhere else.
 - **The secret.** The meta pointer is half of the known route to it (read the first 8 bytes of that page), but the read needs another primitive. I haven't built that chain yet.
 
@@ -473,7 +473,7 @@ Well-known mallocng techniques split into the ones that need the secret and the 
 | Technique | Needs the secret | Also needs | Gives |
 |---|---|---|---|
 | Fake meta + `dequeue()` unlink | yes | a controlled, page-aligned area at a known address; a free that reaches the fake meta | a mirrored pointer write |
-| Fake meta queued into `ctx.active` (mooosl) | yes | the same | `malloc()` returns memory you chose |
+| Fake meta queued into `ctx.active` (mooosl) | yes | the same | `malloc()` returns memory we chose |
 | Edit a real header to reach a fake group | yes | a 1 to 2 byte header overwrite, and a fake meta | the same |
 | Slot reuse after a use-after-free | no | a use-after-free | overlap with one freed slot |
 | **Parent slot reclamation** | **no** | **a shifted pointer, 4 bytes, page offsets** | **an allocation over a whole group of live objects** |
