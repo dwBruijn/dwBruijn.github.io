@@ -21,7 +21,7 @@ labels:
 
 ## How I ran into it
 
-During the past few months, I've been researching novel exploitation techniques against musl's **mallocng** allocator (blog coming soon 😊). At one point I wanted to try implementing a mitigation idea to actually see what it would take to mitigate one the exploitation techniques I was developing. So I added an extra check inside `free()` and rebuilt. I was expecting that this check would catch my exploitation attempt and crash the process, but to my surpirse nothing happend. That wasn't because the check was wrong, it was because the check itself wasn't in the binary at all. Neither were some of the other checks musl already had. 
+During the past few months, I've been researching novel exploitation techniques against musl's **mallocng** allocator ([Blog](https://charbelfarhat.com/blogs/parent-slot-reclamation.html)). At one point I wanted to try implementing a mitigation idea to actually see what it would take to mitigate one the exploitation techniques I was developing. So I added an extra check inside `free()` and rebuilt. I was expecting that this check would catch my exploitation attempt and crash the process, but to my surpirse nothing happend. That wasn't because the check was wrong, it was because the check itself wasn't in the binary at all. Neither were some of the other checks musl already had. 
 
 This post is about those checks: what they're for, where they went, what that means for security, and how it's being fixed.
 
